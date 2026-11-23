@@ -119,19 +119,6 @@ function Main({ onAuthError }: { onAuthError: () => void }) {
     return () => document.removeEventListener('visibilitychange', onVisible);
   }, [reload]);
 
-  // 通知を押したとき (サービスワーカーから) 画面を切り替える
-  useEffect(() => {
-    const onMessage = (e: MessageEvent) => {
-      const data = e.data as { type?: string; url?: string };
-      if (data?.type !== 'open' || !data.url) return;
-      const t = new URL(data.url).searchParams.get('tab');
-      if (NAV.some((n) => n.id === t)) setTab(t as Tab);
-      void reload();
-    };
-    navigator.serviceWorker?.addEventListener('message', onMessage);
-    return () => navigator.serviceWorker?.removeEventListener('message', onMessage);
-  }, [reload]);
-
   const go = (t: Tab) => {
     setTab(t);
     window.scrollTo({ top: 0 });

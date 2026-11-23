@@ -1,6 +1,7 @@
 {
   "app": "npx tsx bin/app.ts",
   "context": {
-    "kakeibo": true
+    "kakeibo": true,
+    "extraOrigins": ["https://d16ascn5rqjdeo.cloudfront.net"]
   }
 }

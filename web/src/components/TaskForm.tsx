@@ -2,7 +2,7 @@ import { useEffect, useState, type FormEvent } from 'react';
 import { ENERGIES, ENERGY_LABELS, type Energy, type KakeiboCategory, type Task, type TaskInput } from '../../../api/src/types';
 import { api } from '../api';
 import { getConfig } from '../config';
-import { toLocalInput, todayJst } from '../util';
+import { todayJst } from '../util';
 
 interface Props {
   task?: Task;
@@ -23,7 +23,7 @@ export function TaskForm({ task, kind: initialKind, onClose, onSaved, handleErro
   const [energy, setEnergy] = useState<Energy>(task?.energy ?? 'normal');
   const [minutes, setMinutes] = useState(task?.minutes ? String(task.minutes) : '');
   const [due, setDue] = useState(task?.due ?? '');
-  const [remindAt, setRemindAt] = useState(toLocalInput(task?.remindAt ?? null));
+  const [remindOn, setRemindOn] = useState(task?.remindOn ?? '');
   const [intervalDays, setIntervalDays] = useState(task?.intervalDays ? String(task.intervalDays) : '30');
   const [lastDoneOn, setLastDoneOn] = useState(task?.lastDoneOn ?? '');
   const [someday, setSomeday] = useState(task?.someday ?? false);
@@ -58,7 +58,7 @@ export function TaskForm({ task, kind: initialKind, onClose, onSaved, handleErro
         energy,
         minutes: minutes ? Number(minutes) : null,
         due: kind === 'once' && due ? due : null,
-        remindAt: kind === 'once' && remindAt ? new Date(remindAt).toISOString() : null,
+        remindOn: kind === 'once' && remindOn ? remindOn : null,
         intervalDays: kind === 'interval' ? Number(intervalDays) : null,
         ...(kind === 'interval' && { lastDoneOn: lastDoneOn || null }),
         someday,
@@ -135,8 +135,8 @@ export function TaskForm({ task, kind: initialKind, onClose, onSaved, handleErro
               <input type="date" className="input" value={due} onChange={(e) => setDue(e.target.value)} />
             </label>
             <label className="field">
-              リマインド
-              <input type="datetime-local" className="input" value={remindAt} onChange={(e) => setRemindAt(e.target.value)} />
+              知らせる日 (朝 9 時)
+              <input type="date" className="input" value={remindOn} onChange={(e) => setRemindOn(e.target.value)} />
             </label>
           </div>
         )}

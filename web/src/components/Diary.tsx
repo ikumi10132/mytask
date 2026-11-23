@@ -1,5 +1,6 @@
-import { useEffect, useState } from 'react';
-import { ENERGY_LABELS, type DiarySummary, type DoneLog } from '../../../api/src/types';
+import { useEffect, useMemo, useState } from 'react';
+import { diarySummary, summaryText } from '../../../api/src/logic';
+import { ENERGY_LABELS, type DoneLog } from '../../../api/src/types';
 import { api } from '../api';
 import type { Shared } from '../App';
 import { KAKEIBO_URL } from '../config';
@@ -7,21 +8,17 @@ import { addMonths, dateLabel, monthLabel, thisMonth, yen } from '../util';
 import { IconCopy } from './Icons';
 
 /** やったこと日記: 完了の記録を日ごとに見る。集計値だけを書き出して Claude に貼れる */
-export function Diary({ reload, toast, handleError, version }: Shared & { version: number }) {
+export function Diary({ tasks, reload, toast, handleError, version }: Shared & { version: number }) {
   const [month, setMonth] = useState(thisMonth);
   const [logs, setLogs] = useState<DoneLog[] | null>(null);
-  const [summary, setSummary] = useState<{ summary: DiarySummary; text: string } | null>(null);
   const [showExport, setShowExport] = useState(false);
 
   useEffect(() => {
     let alive = true;
     setLogs(null);
-    Promise.all([api.logs(month), api.summary(month)])
-      .then(([l, s]) => {
-        if (!alive) return;
-        setLogs(l);
-        setSummary(s);
-      })
+    api
+      .logs(month)
+      .then((l) => alive && setLogs(l))
       .catch(handleError);
     return () => {
       alive = false;
@@ -50,6 +47,12 @@ export function Diary({ reload, toast, handleError, version }: Shared & { versio
     }
   };
 
+  // 集計は画面の中で計算する (API を呼ぶ回数を増やさない)
+  const summary = useMemo(() => {
+    if (!logs) return null;
+    const s = diarySummary(month, logs, tasks);
+    return { summary: s, text: summaryText(s) };
+  }, [logs, month, tasks]);
   const days = logs ? groupByDay(logs) : [];
   const s = summary?.summary;
   const isCurrent = month >= thisMonth();

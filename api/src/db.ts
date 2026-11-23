@@ -1,15 +1,12 @@
 // DynamoDB (1 テーブル) の読み書き
 //
 // PK               SK                          内容
-// USER#<sub>       META                        初めて使った日時
 // USER#<sub>       TASK#<id>                   タスク
 // USER#<sub>       LOG#<YYYY-MM-DD>#<id>       やったこと日記 (完了の記録。日付順に並ぶので月単位で取り出せる)
 // USER#<sub>       TOKEN#<id>                  ショートカット・ウィジェット用トークンの情報 (一覧表示用)
-// USER#<sub>       NOTIFY / PUSH#<hash>        通知の設定と端末 (push.ts)
 // TOKEN#<sha256>   TOKEN                       トークンからユーザーを引くための項目
-// USERS            USER#<sub>                  使っている人の一覧 (朝のまとめ通知を送るため)
-// REMIND           <ISO 日時>#<sub>#<taskId>    リマインドの予定 (5 分ごとに、時刻を過ぎたものを送る)
-// SYSTEM           VAPID                       通知を送るための鍵 (push.ts)
+//
+// 通知は AWS からは送らない。朝のまとめは iPhone のオートメーションが /shortcut/today を読んで出す
 //
 // 家計簿 (kakeibo) のテーブル: 完了したときに支出の明細を作る (waripo と同じく、kakeibo の形のまま書く)
 //   USER#<sub>      TX#<日付>#<id>          明細
@@ -58,27 +55,6 @@ async function queryAll(table: string, pk: string, skPrefix: string): Promise<Re
   return items;
 }
 
-// ---------- 利用者 ----------
-
-/** 初めて使う人を、朝のまとめ通知を送る一覧に入れる (2 回目以降は読み取り 1 回) */
-export async function ensureUser(uid: string): Promise<void> {
-  const meta = await doc.send(new GetCommand({ TableName: TABLE, Key: { PK: userPk(uid), SK: 'META' } }));
-  if (meta.Item) return;
-  const createdAt = new Date().toISOString();
-  await doc.send(
-    new TransactWriteCommand({
-      TransactItems: [
-        { Put: { TableName: TABLE, Item: { PK: userPk(uid), SK: 'META', createdAt } } },
-        { Put: { TableName: TABLE, Item: { PK: 'USERS', SK: userPk(uid), uid, createdAt } } },
-      ],
-    }),
-  );
-}
-
-export async function listUserIds(): Promise<string[]> {
-  return (await queryAll(TABLE, 'USERS', 'USER#')).map((i) => i.uid as string);
-}
-
 // ---------- タスク ----------
 
 export async function listTasks(uid: string): Promise<Task[]> {
@@ -90,72 +66,13 @@ export async function getTask(uid: string, id: string): Promise<Task | undefined
   return res.Item ? strip<Task>(res.Item) : undefined;
 }
 
-const remindSk = (remindAt: string, uid: string, taskId: string) => `${remindAt}#${uid}#${taskId}`;
-
-/** タスクを保存する。リマインドの予定も一緒に付け替える */
-export async function putTask(uid: string, task: Task, old?: Task): Promise<Task> {
-  const items: NonNullable<ConstructorParameters<typeof TransactWriteCommand>[0]['TransactItems']> = [
-    { Put: { TableName: TABLE, Item: { PK: userPk(uid), SK: `TASK#${task.id}`, ...task } } },
-  ];
-  if (old?.remindAt && old.remindAt !== task.remindAt) {
-    items.push({ Delete: { TableName: TABLE, Key: { PK: 'REMIND', SK: remindSk(old.remindAt, uid, task.id) } } });
-  }
-  if (task.remindAt && task.remindAt !== old?.remindAt) {
-    items.push({ Put: { TableName: TABLE, Item: { PK: 'REMIND', SK: remindSk(task.remindAt, uid, task.id), uid, taskId: task.id } } });
-  }
-  await doc.send(new TransactWriteCommand({ TransactItems: items }));
+export async function putTask(uid: string, task: Task): Promise<Task> {
+  await doc.send(new PutCommand({ TableName: TABLE, Item: { PK: userPk(uid), SK: `TASK#${task.id}`, ...task } }));
   return task;
 }
 
-export async function deleteTask(uid: string, task: Task): Promise<void> {
-  await doc.send(new DeleteCommand({ TableName: TABLE, Key: { PK: userPk(uid), SK: `TASK#${task.id}` } }));
-  if (task.remindAt) {
-    await doc.send(new DeleteCommand({ TableName: TABLE, Key: { PK: 'REMIND', SK: remindSk(task.remindAt, uid, task.id) } }));
-  }
-}
-
-export interface DueReminder {
-  sk: string;
-  uid: string;
-  taskId: string;
-  remindAt: string;
-}
-
-/** 時刻を過ぎたリマインドの予定 */
-export async function dueReminders(now: Date): Promise<DueReminder[]> {
-  const res = await doc.send(
-    new QueryCommand({
-      TableName: TABLE,
-      KeyConditionExpression: 'PK = :pk AND SK <= :now',
-      ExpressionAttributeValues: { ':pk': 'REMIND', ':now': `${now.toISOString()}~` },
-      Limit: 200,
-    }),
-  );
-  return (res.Items ?? []).map((i) => {
-    const sk = i.SK as string;
-    return { sk, uid: i.uid as string, taskId: i.taskId as string, remindAt: sk.slice(0, sk.indexOf('#')) };
-  });
-}
-
-export async function deleteReminder(sk: string): Promise<void> {
-  await doc.send(new DeleteCommand({ TableName: TABLE, Key: { PK: 'REMIND', SK: sk } }));
-}
-
-/** 送ったリマインドをタスクから外す (その間に別の時刻に変えられていたら何もしない) */
-export async function clearRemindAt(uid: string, taskId: string, remindAt: string): Promise<void> {
-  await doc
-    .send(
-      new UpdateCommand({
-        TableName: TABLE,
-        Key: { PK: userPk(uid), SK: `TASK#${taskId}` },
-        UpdateExpression: 'SET remindAt = :null',
-        ConditionExpression: 'remindAt = :r',
-        ExpressionAttributeValues: { ':null': null, ':r': remindAt },
-      }),
-    )
-    .catch((e: Error) => {
-      if (!(e instanceof ConditionalCheckFailedException)) throw e;
-    });
+export async function deleteTask(uid: string, id: string): Promise<void> {
+  await doc.send(new DeleteCommand({ TableName: TABLE, Key: { PK: userPk(uid), SK: `TASK#${id}` } }));
 }
 
 // ---------- やったこと日記 ----------

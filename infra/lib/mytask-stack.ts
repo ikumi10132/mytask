@@ -8,8 +8,6 @@ import * as acm from 'aws-cdk-lib/aws-certificatemanager';
 import * as cloudfront from 'aws-cdk-lib/aws-cloudfront';
 import * as origins from 'aws-cdk-lib/aws-cloudfront-origins';
 import * as dynamodb from 'aws-cdk-lib/aws-dynamodb';
-import * as events from 'aws-cdk-lib/aws-events';
-import * as targets from 'aws-cdk-lib/aws-events-targets';
 import * as iam from 'aws-cdk-lib/aws-iam';
 import * as lambda from 'aws-cdk-lib/aws-lambda';
 import * as nodejs from 'aws-cdk-lib/aws-lambda-nodejs';
@@ -31,6 +29,8 @@ export interface MyTaskStackProps extends cdk.StackProps {
   certificateArn?: string;
   /** 家計簿 (kakeibo) のテーブルに支出を書くか */
   kakeibo: boolean;
+  /** この API を画面から呼ぶほかのアプリの URL (おうちダッシュボードなど)。CORS で許可する */
+  extraOrigins: string[];
 }
 
 export class MyTaskStack extends cdk.Stack {
@@ -97,7 +97,7 @@ export class MyTaskStack extends cdk.Stack {
       : undefined;
 
     // ---------- API (API Gateway + Lambda) ----------
-    const common: nodejs.NodejsFunctionProps = {
+    const fn = new nodejs.NodejsFunction(this, 'ApiFunction', {
       entry: path.join(root, 'api/src/handler.ts'),
       projectRoot: root,
       depsLockFilePath: path.join(root, 'package-lock.json'),
@@ -108,14 +108,9 @@ export class MyTaskStack extends cdk.Stack {
       environment: {
         TABLE_NAME: table.tableName,
         KAKEIBO_TABLE: kakeibo?.name ?? '',
-        SITE_URL: siteUrl,
         NODE_OPTIONS: '--enable-source-maps',
       },
       bundling: { minify: true, sourceMap: true, externalModules: [] },
-    };
-    const fn = new nodejs.NodejsFunction(this, 'ApiFunction', {
-      ...common,
-      handler: 'handler',
       logGroup: new logs.LogGroup(this, 'ApiLogs', { retention: logs.RetentionDays.ONE_MONTH, removalPolicy: cdk.RemovalPolicy.DESTROY }),
     });
     table.grantReadWriteData(fn);
@@ -126,18 +121,7 @@ export class MyTaskStack extends cdk.Stack {
       );
     }
 
-    // リマインドと朝のまとめ: 5 分ごとに動かす (月 8,640 回。Lambda の無料枠 100 万回に十分収まる)
-    const tickFn = new nodejs.NodejsFunction(this, 'TickFunction', {
-      ...common,
-      handler: 'tick',
-      timeout: cdk.Duration.seconds(60),
-      logGroup: new logs.LogGroup(this, 'TickLogs', { retention: logs.RetentionDays.TWO_WEEKS, removalPolicy: cdk.RemovalPolicy.DESTROY }),
-    });
-    table.grantReadWriteData(tickFn);
-    new events.Rule(this, 'TickSchedule', {
-      schedule: events.Schedule.rate(cdk.Duration.minutes(5)),
-      targets: [new targets.LambdaFunction(tickFn, { retryAttempts: 0 })],
-    });
+    // 通知は AWS からは送らない (朝 9 時のまとめは iPhone のオートメーションが /shortcut/today を読んで出す)
 
     const authorizer = new HttpJwtAuthorizer('WssoAuthorizer', `https://cognito-idp.${this.region}.amazonaws.com/${wssoPoolId}`, {
       jwtAudience: [wssoClientId],
@@ -145,7 +129,7 @@ export class MyTaskStack extends cdk.Stack {
     const api = new apigw.HttpApi(this, 'HttpApi', {
       defaultAuthorizer: authorizer,
       corsPreflight: {
-        allowOrigins: [...siteUrls, LOCAL_DEV_URL],
+        allowOrigins: [...siteUrls, ...props.extraOrigins, LOCAL_DEV_URL],
         allowMethods: [apigw.CorsHttpMethod.GET, apigw.CorsHttpMethod.POST, apigw.CorsHttpMethod.PUT, apigw.CorsHttpMethod.DELETE],
         allowHeaders: ['authorization', 'content-type'],
         maxAge: cdk.Duration.hours(1),
@@ -158,24 +142,20 @@ export class MyTaskStack extends cdk.Stack {
       ['/tasks/{id}', [PUT, DELETE]],
       ['/tasks/{id}/complete', [POST]],
       ['/tasks/{id}/keep', [POST]],
-      ['/pick', [GET]],
+      ['/today', [GET]],
+      ['/auto/battery', [POST]],
       ['/logs', [GET]],
       ['/logs/{id}', [DELETE]],
-      ['/summary', [GET]],
       ['/kakeibo/categories', [GET]],
       ['/tokens', [GET, POST]],
       ['/tokens/{id}', [DELETE]],
-      ['/push', [GET]],
-      ['/push/subscriptions', [POST]],
-      ['/push/unsubscribe', [POST]],
-      ['/push/settings', [PUT]],
-      ['/push/test', [POST]],
     ];
     for (const [p, methods] of routes) api.addRoutes({ path: p, methods, integration });
 
     // iPhone のショートカットとウィジェット用: W-SSO ではなく、画面で発行したトークンを Lambda で確認する
     const none = new apigw.HttpNoneAuthorizer();
     api.addRoutes({ path: '/shortcut/widget', methods: [GET], integration, authorizer: none });
+    api.addRoutes({ path: '/shortcut/today', methods: [GET], integration, authorizer: none });
     api.addRoutes({ path: '/shortcut/tasks', methods: [POST], integration, authorizer: none });
     api.addRoutes({ path: '/shortcut/done', methods: [POST], integration, authorizer: none });
 
@@ -198,8 +178,8 @@ export class MyTaskStack extends cdk.Stack {
     new cdk.CfnOutput(this, 'ApiUrl', { value: api.apiEndpoint });
     new cdk.CfnOutput(this, 'TableName', { value: table.tableName });
 
-    // ほかのアプリ (smart-home-dashboard など) が MyTask! のタスクを読むため
-    new ssm.StringParameter(this, 'TableNameParam', { parameterName: '/wakalabo/mytask/table-name', stringValue: table.tableName });
-    new ssm.StringParameter(this, 'TableArnParam', { parameterName: '/wakalabo/mytask/table-arn', stringValue: table.tableArn });
+    // おうちダッシュボード (smart-home-dashboard) が、画面からこの API を呼ぶために読む (ログイン中の W-SSO のトークンで呼ぶ)
+    new ssm.StringParameter(this, 'ApiUrlParam', { parameterName: '/wakalabo/mytask/api-url', stringValue: api.apiEndpoint });
+    new ssm.StringParameter(this, 'SiteUrlParam', { parameterName: '/wakalabo/mytask/site-url', stringValue: siteUrl });
   }
 }

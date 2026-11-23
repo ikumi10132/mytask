@@ -6,7 +6,6 @@ import { logout } from '../auth';
 import { getConfig } from '../config';
 import { widgetScript } from '../widget-script';
 import { IconCopy } from './Icons';
-import { Notify } from './Notify';
 
 export function Settings(props: Shared) {
   return (
@@ -14,7 +13,6 @@ export function Settings(props: Shared) {
       <div className="page-head">
         <h1 className="page-title">設定</h1>
       </div>
-      <Notify {...props} />
       <Tokens {...props} />
       <section className="card phone-only">
         <button className="btn btn-ghost" onClick={() => logout()}>ログアウト</button>
@@ -74,8 +72,8 @@ function Tokens({ toast, handleError }: Shared) {
       <section className="card">
         <h2 className="card-title">ウィジェット・ショートカット用のトークン</h2>
         <p className="small">
-          iPhone のホーム画面のウィジェットと、Siri・ショートカットからタスクを追加・完了するときに使います。
-          MyTask! のログインとは別の合言葉で、MyTask! のこの 3 つの操作にしか使えません。
+          iPhone のホーム画面のウィジェット・朝のお知らせと、Siri・ショートカットからタスクを追加・完了するときに使います。
+          MyTask! のログインとは別の合言葉で、MyTask! のこれらの操作にしか使えません。
         </p>
         <div className="token-create">
           <input className="input" value={name} onChange={(e) => setName(e.target.value)} maxLength={40} aria-label="トークンの名前" />
@@ -106,6 +104,23 @@ function Tokens({ toast, handleError }: Shared) {
             ))}
           </ul>
         )}
+      </section>
+
+      <section className="card">
+        <h2 className="card-title">朝 9 時のお知らせ (iPhone のオートメーション)</h2>
+        <p className="small">
+          今日が期限のタスク・「知らせる日」にしたタスク・目安を過ぎた家事・しばらく手を付けていないタスクを、毎朝 iPhone に通知します。
+          通知は iPhone のショートカット App が出すので、AWS 側には通知の仕組みを置いていません。
+        </p>
+        <ol className="steps small">
+          <li>上でトークンを発行してコピーする</li>
+          <li>ショートカット App →「オートメーション」→「+」→「時刻」→ 午前 9:00・毎日・「すぐに実行」</li>
+          <li>アクション「URL の内容を取得」: URL に <code>{apiUrl}/shortcut/today</code>、ヘッダに <code>Authorization</code> = <code>Bearer トークン</code></li>
+          <li>アクション「辞書の値を取得」: キー <code>message</code></li>
+          <li>アクション「もし」: 「辞書の値」が「値がある」なら →「通知を表示」(本文は「辞書の値」)</li>
+        </ol>
+        <p className="muted small">何もない日は通知しません。時刻は好きな時間に変えられます。</p>
+        <button className="btn btn-small btn-outline" onClick={() => void copyText(`${apiUrl}/shortcut/today`, toast)}><IconCopy size={16} /> お知らせ用の URL をコピー</button>
       </section>
 
       <section className="card">

@@ -33,8 +33,8 @@ export interface Task {
   // ---- once ----
   /** 期限 YYYY-MM-DD */
   due: string | null;
-  /** リマインドする日時 (ISO 8601)。過ぎて通知したら null に戻す */
-  remindAt: string | null;
+  /** 知らせてほしい日 YYYY-MM-DD。その日の朝 9 時のまとめ (iPhone のオートメーション) に出る */
+  remindOn: string | null;
   /** 完了した日時 (ISO 8601)。未完了は null */
   doneAt: string | null;
 
@@ -50,10 +50,18 @@ export interface Task {
   touchedAt: string;
   /** 家計簿と連携するタスク。未設定なら連携しない */
   kakeibo: KakeiboLink | null;
+  /** ほかのアプリが自動で作ったタスク (おうちダッシュボードの電池切れなど)。同じものを二重に作らないために使う */
+  auto?: AutoSource | null;
   createdAt: string;
 }
 
-export type TaskInput = Pick<Task, 'title' | 'memo' | 'kind' | 'energy' | 'minutes' | 'due' | 'remindAt' | 'intervalDays' | 'someday' | 'kakeibo'> & {
+export interface AutoSource {
+  type: 'battery';
+  /** 機器の id (例 switchbot:XXXX) */
+  deviceId: string;
+}
+
+export type TaskInput = Pick<Task, 'title' | 'memo' | 'kind' | 'energy' | 'minutes' | 'due' | 'remindOn' | 'intervalDays' | 'someday' | 'kakeibo'> & {
   /** interval のときだけ。初めて登録するときに「前回やった日」を入れられる */
   lastDoneOn?: string | null;
 };
@@ -121,6 +129,31 @@ export interface WidgetData {
   dueToday: number;
   updatedAt: string;
 }
+
+/** 朝のまとめ (iPhone のオートメーションが通知に出す)・おうちダッシュボードの表示に使う */
+export interface TodayData {
+  /** 通知にそのまま出せる文。何もなければ空文字 */
+  message: string;
+  /** 今日が期限・期限切れのタスク */
+  due: { id: string; title: string; due: string }[];
+  /** 今日知らせる日にしたタスク */
+  remind: { id: string; title: string }[];
+  /** 目安を過ぎた家事 */
+  over: IntervalStatus[];
+  /** しばらく手を付けていないタスクの数 */
+  stale: number;
+}
+
+/** おうちダッシュボードから送られてくる、電池残量の少ない機器 */
+export interface BatteryDevice {
+  id: string;
+  name: string;
+  /** % */
+  battery: number;
+}
+
+/** この % 以下になったら電池交換のタスクを作る */
+export const BATTERY_THRESHOLD = 20;
 
 /** やったこと日記の集計 (書き出して Claude に貼る用。タスク名・メモは含めない) */
 export interface DiarySummary {

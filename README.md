@@ -11,22 +11,26 @@
 | **放置タスクの確認** | 14 日間そのままのタスクに「まだやる / いつか / やめる」を聞く |
 | **やったこと日記** | 完了の記録を日ごとに表示・取り消し。集計値だけ (タスク名なし) を書き出して Claude に貼れる |
 | **Siri・ショートカット** | 「MyTask に追加」「排水口掃除やった」を声で |
-| **通知** | リマインドの時刻と、毎朝 8 時のまとめ (Web プッシュ) |
+| **朝 9 時のお知らせ** | 期限・「知らせる日」・目安を過ぎた家事・放置タスクを、iPhone のオートメーションが通知 (AWS からは送らない) |
+| **おうちダッシュボード連携** | ダッシュボードに今日のタスクを表示。電池が 20% 以下の機器があると「〇〇の電池交換」タスクを自動で作る |
 
 ```
 [iPhone/PC] ─▶ CloudFront + S3 (React の画面)
      │
      ├─▶ API Gateway (W-SSO でログイン必須) ─▶ Lambda ─┬─▶ DynamoDB (MyTask!)
      │                                                └─▶ DynamoDB (家計簿のテーブル: 支出の明細を作る)
-     └─▶ API Gateway /shortcut/* (トークン) ─▶ 同じ Lambda   ← ウィジェット・ショートカット
-EventBridge (5 分ごと) ─▶ Lambda (tick) ─▶ Web プッシュ (リマインド・朝のまとめ)
+     └─▶ API Gateway /shortcut/* (トークン) ─▶ 同じ Lambda   ← ウィジェット・ショートカット・朝 9 時のオートメーション
+[おうちダッシュボードの画面] ─▶ API Gateway /today・/auto/battery (同じ W-SSO のログイン)
 ```
+
+AWS 側はなるべく小さくしています。Lambda は 1 つだけで、定期的に動く処理 (スケジューラー)・通知の仕組みは置いていません。
+集計や「今の元気度」の絞り込みは画面 (ブラウザ) の中で計算します。
 
 | ディレクトリ | 内容 |
 |---|---|
 | `api/` | Lambda (TypeScript)。`logic.ts` は日数の計算など DynamoDB に依存しない処理 |
 | `web/` | 画面 (React + Vite)。`widget-script.ts` が Scriptable 用のスクリプトを作る |
-| `infra/` | AWS CDK。S3 / CloudFront / API Gateway / Lambda / DynamoDB / EventBridge |
+| `infra/` | AWS CDK。S3 / CloudFront / API Gateway / Lambda / DynamoDB |
 
 ## はじめて使うまで (1 回だけ)
 
@@ -75,9 +79,17 @@ wakalabo-apps の `shared/apps.ts` の `APPS` に次を足して、wakalabo-apps
 
 ### 4. iPhone の準備
 
-- Safari で MyTask! を開き、共有メニュー →「ホーム画面に追加」(通知はホーム画面から開いたときだけ受け取れます)
-- 設定画面で「この端末で通知を受け取る」
-- ウィジェットは設定画面の手順どおりに (トークンを発行 → スクリプトをコピー → Scriptable に貼る)
+- Safari で MyTask! を開き、共有メニュー →「ホーム画面に追加」
+- 設定画面でトークンを発行し、手順どおりに
+  - **朝 9 時のお知らせ**: ショートカット App の「オートメーション」で、毎日 9:00 に `/shortcut/today` を読んで `message` を通知に出す
+  - **ウィジェット**: スクリプトをコピーして Scriptable に貼る
+
+### 5. おうちダッシュボードをデプロイし直す
+
+おうちダッシュボードは、MyTask! が SSM に置いた URL (`/wakalabo/mytask/api-url`・`site-url`) をデプロイのときに読みます。
+MyTask! を初めてデプロイしたあとに、おうちダッシュボードも 1 回デプロイし直してください (smart-home-dashboard の README のコマンド)。
+ダッシュボードの画面はブラウザから MyTask! の API を直接呼ぶので、おうちダッシュボードの AWS 側には何も増えません。
+MyTask! の API は、cdk.json の `extraOrigins` に書いたおうちダッシュボードの URL からの呼び出しを許可しています (URL が変わったらここも変える)。
 
 ## 独自ドメイン (mytask.wakalabo.net、任意)
 
@@ -116,16 +128,16 @@ npm test      # API のテスト (DynamoDB はメモリ上の簡易版に差し�
 
 - DynamoDB のテーブルは削除保護あり。スタックを消してもテーブルは残ります
 - ポイントインタイムリカバリ (過去 35 日の任意の時点に戻せる) を有効にしています
-- ほかのアプリが読めるように、テーブル名を SSM (`/wakalabo/mytask/table-name`・`table-arn`) に置いています
+- おうちダッシュボードが使うので、API と画面の URL を SSM (`/wakalabo/mytask/api-url`・`site-url`) に置いています
 
 ## 費用の目安
 
 2 人で使うなら、ほぼ無料枠に収まります。
 
-- Lambda: 5 分ごとの確認で月 8,640 回 + 画面の操作 (無料枠は月 100 万回)
+- Lambda: 画面・ウィジェット・オートメーションから呼ばれたときだけ動く (無料枠は月 100 万回)
 - DynamoDB: オンデマンド。データは数 MB
-- CloudFront / API Gateway / EventBridge: 個人利用の量ならほぼ 0 円
-- CloudWatch Logs は 2 週間〜1 か月で自動削除
-- 常時稼働のサーバー・NAT・固定 IP は使っていません
+- CloudFront / API Gateway: 個人利用の量ならほぼ 0 円
+- CloudWatch Logs は 1 か月で自動削除
+- 常時稼働のサーバー・定期実行・通知の仕組み・NAT・固定 IP は使っていません
 
 このアプリの AWS リソースには `app=mytask` のタグを付けてあり、ダッシュボードでアプリ別の利用料として集計されます。

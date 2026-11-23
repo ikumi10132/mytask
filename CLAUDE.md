@@ -83,9 +83,10 @@ Constraints for each level:
 - デプロイはユーザーが AWS CloudShell で README のコマンドを貼り付けて行う。このアカウントは SCP で IAM の OIDC プロバイダー操作が禁止されており、GitHub Actions からはデプロイできない。GitHub Actions は型チェック・テスト・ビルドのみ
 - ログインは W-SSO (wakalabo 共通ログイン、wakalabo-apps)。web/src/wsso-client.ts は wakalabo-apps からのコピー。API は admin か app-mytask グループだけ許可する
 - 利用者は 2 人。データは W-SSO の `sub` ごとに分ける (DynamoDB の PK = `USER#<sub>`)
-- 独自の機能: 「前回から何日」(kind = interval) / 家計簿連携 (完了時に kakeibo のテーブルへ waripo と同じ形で支出を書く。source = mytask) / 今の元気度 / 放置タスクの確認 / やったこと日記 / ホーム画面のウィジェット (Scriptable。`/shortcut/widget`)
+- 独自の機能: 「前回から何日」(kind = interval) / 家計簿連携 (完了時に kakeibo のテーブルへ waripo と同じ形で支出を書く。source = mytask) / 今の元気度 / 放置タスクの確認 / やったこと日記 / ホーム画面のウィジェット (Scriptable。`/shortcut/widget`) / 知らせる日 (remindOn)
 - iPhone のショートカット・ウィジェットからは `/shortcut/*` に、画面で発行したトークン (`mt_...`、ハッシュのみ保存) で送る
-- リマインドと朝 8 時のまとめは、EventBridge で 5 分ごとに動く Lambda (handler.ts の tick) が Web プッシュで送る
+- AWS 側はなるべく使わない: Lambda は API の 1 つだけ。定期実行 (EventBridge)・Web プッシュは置かない。朝 9 時のお知らせは iPhone のオートメーションが `/shortcut/today` を読んで出す。集計・元気度の絞り込みは画面で計算する (api/src/logic.ts を web からも読み込む)
+- おうちダッシュボード (smart-home-dashboard) の画面が、同じ W-SSO のトークンで `/today` (今日のタスクの表示) と `/auto/battery` (電池 20% 以下の機器の電池交換タスクを作成、Task.auto で二重作成を防ぐ) を呼ぶ。API の URL は SSM `/wakalabo/mytask/api-url` に置く。CORS は infra/cdk.json の extraOrigins
 - AI 分析はアプリに組み込まない。「集計値だけ」を書き出してユーザーが Claude に貼る (タスク名・メモは含めない)
 - 費用はできるだけ 0 円に近づける (常時稼働のサービス・NAT・固定 IP は使わない)
 - 変更したら `npm run typecheck` と `npm test` を通す

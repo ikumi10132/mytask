@@ -11,9 +11,7 @@
     "@aws-sdk/lib-dynamodb": "^3.1161.0",
     "@types/aws-lambda": "^8.10.164",
     "@types/node": "^26.6.6",
-    "@types/web-push": "^3.6.4",
     "tsx": "^4.23.15",
-    "typescript": "^7.0.2",
-    "web-push": "^3.6.7"
+    "typescript": "^7.0.2"
   }
 }

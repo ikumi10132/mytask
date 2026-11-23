@@ -3,7 +3,6 @@ import type {
   CompleteInput,
   CompleteResult,
   CreatedToken,
-  DiarySummary,
   DoneLog,
   KakeiboCategory,
   Task,
@@ -42,27 +41,10 @@ export const api = {
 
   logs: (month: string) => call<DoneLog[]>(`/logs?month=${month}`),
   undo: (id: string) => send<{ task: Task | null; kakeiboDeleted: boolean }>('DELETE', `/logs/${enc(id)}`),
-  summary: (month: string) => call<{ summary: DiarySummary; text: string }>(`/summary?month=${month}`),
 
   kakeiboCategories: () => call<{ enabled: boolean; categories: KakeiboCategory[] }>('/kakeibo/categories'),
 
   tokens: () => call<ApiToken[]>('/tokens'),
   createToken: (name: string) => send<CreatedToken>('POST', '/tokens', { name }),
   deleteToken: (id: string) => send<{ ok: true }>('DELETE', `/tokens/${enc(id)}`),
-
-  push: () => call<PushInfo>('/push'),
-  subscribePush: (subscription: PushSubscriptionJSON, device: string) => send<{ ok: true }>('POST', '/push/subscriptions', { subscription, device }),
-  unsubscribePush: (endpoint: string) => send<{ ok: true }>('POST', '/push/unsubscribe', { endpoint }),
-  savePushSettings: (s: NotifySettings) => send<NotifySettings>('PUT', '/push/settings', s),
-  testPush: () => send<{ sent: number }>('POST', '/push/test'),
 };
-
-export interface NotifySettings {
-  remind: boolean;
-  morning: boolean;
-}
-export interface PushInfo {
-  publicKey: string;
-  settings: NotifySettings;
-  devices: number;
-}

@@ -4,13 +4,12 @@ import { beforeEach, test } from 'node:test';
 import { ConditionalCheckFailedException } from '@aws-sdk/client-dynamodb';
 import { DynamoDBDocumentClient } from '@aws-sdk/lib-dynamodb';
 import type { APIGatewayProxyEventV2, APIGatewayProxyStructuredResultV2 } from 'aws-lambda';
-import type { CompleteResult, CreatedToken, DoneLog, Task, WidgetData } from '../src/types.js';
+import type { CompleteResult, CreatedToken, DoneLog, Task, TodayData, WidgetData } from '../src/types.js';
 
 // テーブル名は読み込み時に決まるので、環境変数を設定してから読み込む
 process.env.TABLE_NAME = 'mytask';
 process.env.KAKEIBO_TABLE = 'kakeibo';
-const { handler, tick, morningMessage } = await import('../src/handler.js');
-const { setSender } = await import('../src/push.js');
+const { handler } = await import('../src/handler.js');
 
 type Item = Record<string, unknown> & { PK: string; SK: string };
 const store = new Map<string, Item>();
@@ -25,7 +24,6 @@ function checkCondition(table: string, i: any, k: { PK: unknown; SK: unknown }) 
   if (cond.includes('attribute_not_exists') && cur) throw fail();
   if (cond.includes('attribute_exists') && !cur) throw fail();
   if (cond === '#s = :s' && cur?.source !== i.ExpressionAttributeValues[':s']) throw fail();
-  if (cond === 'remindAt = :r' && cur?.remindAt !== i.ExpressionAttributeValues[':r']) throw fail();
 }
 
 (DynamoDBDocumentClient.prototype as any).send = async function (cmd: { constructor: { name: string }; input: any }) {
@@ -45,7 +43,6 @@ function checkCondition(table: string, i: any, k: { PK: unknown; SK: unknown }) 
       checkCondition(i.TableName, i, i.Key);
       const it = store.get(key(i.TableName, i.Key));
       if (it && i.UpdateExpression === 'SET lastUsedAt = :t') it.lastUsedAt = i.ExpressionAttributeValues[':t'];
-      if (it && i.UpdateExpression === 'SET remindAt = :null') it.remindAt = null;
       return {};
     }
     case 'QueryCommand': {
@@ -69,12 +66,6 @@ function checkCondition(table: string, i: any, k: { PK: unknown; SK: unknown }) 
   }
 };
 /* eslint-enable @typescript-eslint/no-explicit-any */
-
-const sent: { endpoint: string; payload: string }[] = [];
-setSender(async (sub, payload) => {
-  sent.push({ endpoint: sub.endpoint, payload });
-  return { statusCode: 201 };
-});
 
 const USER = 'user-a';
 const routeOf = (method: string, path: string) => {
@@ -106,7 +97,6 @@ const kakeiboItems = () => [...store.entries()].filter(([k]) => k.startsWith('ka
 
 beforeEach(() => {
   store.clear();
-  sent.length = 0;
   store.set(key('kakeibo', { PK: `USER#${USER}`, SK: 'CAT#food' }), {
     PK: `USER#${USER}`, SK: 'CAT#food', id: 'food', name: '食費', type: 'expense', parentId: null, icon: '🍙', color: '#000000', order: 1,
   });
@@ -224,21 +214,6 @@ test('放置の確認: 「いつか」に入れられる', async () => {
   assert.equal(r.body.someday, true);
 });
 
-test('今の元気度に合うタスク', async () => {
-  await call('POST', '/tasks', { title: '重い', energy: 'heavy' });
-  await call('POST', '/tasks', { title: '軽い', energy: 'light', minutes: 5 });
-  const r = await call<Task[]>('GET', '/pick?energy=light&minutes=10');
-  assert.deepEqual(r.body.map((t) => t.title), ['軽い']);
-});
-
-test('集計の書き出しにはタスク名が入らない', async () => {
-  const c = await call<Task>('POST', '/tasks', { title: '病院の予約' });
-  const done = await call<CompleteResult>('POST', `/tasks/${c.body.id}/complete`, {});
-  const r = await call<{ text: string }>('GET', `/summary?month=${done.body.log.date.slice(0, 7)}`);
-  assert.match(r.body.text, /完了したタスク: 1 件/);
-  assert.ok(!r.body.text.includes('病院'));
-});
-
 test('ウィジェットとショートカット: トークンで読み書きできる', async () => {
   const tok = await call<CreatedToken>('POST', '/tokens', { name: 'ウィジェット' });
   assert.match(tok.body.token, /^mt_/);
@@ -270,46 +245,49 @@ test('ウィジェットとショートカット: トークンで読み書きで
   assert.equal((await shortcut('GET', `/shortcut/widget?token=${tok.body.token}`)).status, 401);
 });
 
-test('リマインド: 時刻を過ぎたら 1 回だけ通知し、完了したタスクには送らない', async () => {
-  await call('POST', '/push/subscriptions', { subscription: { endpoint: 'https://push.example/1', keys: { p256dh: 'p', auth: 'a' } } });
-  await call('GET', '/push'); // 鍵を作る
-  const remindAt = new Date(Date.now() + 60 * 60_000).toISOString();
-  const a = await call<Task>('POST', '/tasks', { title: 'ゴミ出し', remindAt });
-  const b = await call<Task>('POST', '/tasks', { title: '完了済み', remindAt });
-  await call('POST', `/tasks/${b.body.id}/complete`, {});
-  assert.equal((await call<Task>('POST', '/tasks', { title: '過去', remindAt: '2020-01-01T00:00:00Z' })).body.remindAt, null);
+test('今日やること: 期限・知らせる日・目安を過ぎた家事', async () => {
+  const today = new Intl.DateTimeFormat('sv-SE', { timeZone: 'Asia/Tokyo' }).format(new Date());
+  await call('POST', '/tasks', { title: '書類を出す', due: today });
+  await call('POST', '/tasks', { title: '電話する', remindOn: today });
+  await call('POST', '/tasks', { title: '来月の予定', remindOn: '2999-01-01' });
+  await call('POST', '/tasks', { title: '排水口', kind: 'interval', intervalDays: 30, lastDoneOn: '2020-01-01' });
+  const r = await call<TodayData>('GET', '/today');
+  assert.deepEqual(r.body.due.map((t) => t.title), ['書類を出す']);
+  assert.deepEqual(r.body.remind.map((t) => t.title), ['電話する']);
+  assert.deepEqual(r.body.over.map((t) => t.title), ['排水口']);
+  assert.equal(r.body.message, '期限: 書類を出す\n今日やる: 電話する\n目安を過ぎた家事: 排水口');
 
-  assert.deepEqual(await tick(new Date()), { reminded: 0, morning: 0 }); // まだ早い
-  const later = new Date(Date.now() + 2 * 60 * 60_000);
-  const r = await tick(later);
-  assert.equal(r.reminded, 1);
-  assert.match(sent[0]!.payload, /ゴミ出し/);
-  assert.equal((await call<Task[]>('GET', '/tasks')).body.find((t) => t.id === a.body.id)?.remindAt, null);
-  assert.equal((await tick(later)).reminded, 0); // 2 回は送らない
+  // iPhone のオートメーションはトークンで同じ内容を読む
+  const tok = await call<CreatedToken>('POST', '/tokens', { name: 'オートメーション' });
+  const s = await call<TodayData>('GET', `/shortcut/today?token=${tok.body.token}`, undefined, { headers: {} });
+  assert.equal(s.body.message, r.body.message);
 });
 
-test('リマインドの時刻を変えると、前の予定は送られない', async () => {
-  await call('POST', '/push/subscriptions', { subscription: { endpoint: 'https://push.example/1', keys: { p256dh: 'p', auth: 'a' } } });
-  await call('GET', '/push');
-  const soon = new Date(Date.now() + 10 * 60_000).toISOString();
-  const c = await call<Task>('POST', '/tasks', { title: '電話', remindAt: soon });
-  await call('PUT', `/tasks/${c.body.id}`, { title: '電話', remindAt: new Date(Date.now() + 5 * 60 * 60_000).toISOString() });
-  assert.equal((await tick(new Date(Date.now() + 60 * 60_000))).reminded, 0);
-});
+test('おうちダッシュボードの電池残量から、電池交換のタスクを 1 回だけ作る', async () => {
+  const devices = [
+    { id: 'switchbot:A', name: '温湿度計', battery: 15 },
+    { id: 'switchbot:B', name: 'カーテン', battery: 80 },
+    { id: 'switchbot:C', name: 'ボット', battery: 20 },
+    { id: '', name: '不正', battery: 1 },
+  ];
+  const r1 = await call<{ created: Task[] }>('POST', '/auto/battery', { devices });
+  assert.deepEqual(r1.body.created.map((t) => t.title).sort(), ['ボットの電池交換', '温湿度計の電池交換']);
+  assert.equal(r1.body.created[0]?.energy, 'light');
+  assert.equal(r1.body.created[0]?.auto?.type, 'battery');
 
-test('朝のまとめの文', () => {
-  const base = {
-    memo: '', energy: 'normal', minutes: null, remindAt: null, doneAt: null, someday: false, kakeibo: null,
-    touchedAt: '2026-11-22T00:00:00Z', createdAt: '', due: null, intervalDays: null, lastDoneOn: null,
-  } as const;
-  const msg = morningMessage(
-    [
-      { ...base, id: '1', title: '書類', kind: 'once', due: '2026-11-23' },
-      { ...base, id: '2', title: '排水口', kind: 'interval', intervalDays: 30, lastDoneOn: '2026-10-01' },
-      { ...base, id: '3', title: '古い', kind: 'once', touchedAt: '2026-10-01T00:00:00Z' },
-    ],
-    '2026-11-23',
-  );
-  assert.equal(msg, '期限が今日まで 1 件 / 目安を過ぎた家事 1 件 (排水口) / しばらく手を付けていないタスク 1 件');
-  assert.equal(morningMessage([], '2026-11-23'), null);
+  // 未完了のうちは作らない
+  const r2 = await call<{ created: Task[] }>('POST', '/auto/battery', { devices });
+  assert.equal(r2.body.created.length, 0);
+
+  // 完了したあとにまた少なくなったら作る
+  const t = r1.body.created.find((x) => x.auto?.deviceId === 'switchbot:A')!;
+  await call('POST', `/tasks/${t.id}/complete`, {});
+  const r3 = await call<{ created: Task[] }>('POST', '/auto/battery', { devices });
+  assert.deepEqual(r3.body.created.map((x) => x.title), ['温湿度計の電池交換']);
+
+  // 編集しても自動で作った印は残る
+  const edited = await call<Task>('PUT', `/tasks/${r3.body.created[0]!.id}`, { title: '温湿度計の電池 (単4)' });
+  assert.equal(edited.body.auto?.deviceId, 'switchbot:A');
+
+  assert.equal((await call('POST', '/auto/battery', { devices: 'x' })).status, 400);
 });

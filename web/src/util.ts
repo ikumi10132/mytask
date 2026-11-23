@@ -19,19 +19,3 @@ export function dateLabel(date: string): string {
 }
 
 export const yen = (n: number) => `${n.toLocaleString('ja-JP')}円`;
-
-/** ISO の日時 → <input type="datetime-local"> の値 (端末の時刻) */
-export function toLocalInput(iso: string | null): string {
-  if (!iso) return '';
-  const d = new Date(iso);
-  const pad = (n: number) => String(n).padStart(2, '0');
-  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
-}
-
-/** リマインドの表示: 11/23 (月) 18:00 */
-export function remindLabel(iso: string): string {
-  const d = new Date(iso);
-  const date = new Intl.DateTimeFormat('sv-SE', { timeZone: 'Asia/Tokyo' }).format(d);
-  const time = new Intl.DateTimeFormat('ja-JP', { timeZone: 'Asia/Tokyo', hour: '2-digit', minute: '2-digit' }).format(d);
-  return `${dateLabel(date)} ${time}`;
-}

@@ -1,6 +1,6 @@
 import { ENERGY_LABELS, type IntervalStatus, type Task } from '../../../api/src/types';
 import { daysBetween, todayJst } from '../util';
-import { dateLabel, remindLabel } from '../util';
+import { dateLabel } from '../util';
 import type { Shared } from '../App';
 import { IconCheck } from './Icons';
 
@@ -28,10 +28,11 @@ export function TaskRow({ task, edit, complete }: { task: Task } & Pick<Shared, 
         <span className="task-title">{task.title}</span>
         <span className="task-meta">
           {due && <span className={due.over && !done ? 'tag tag-over' : 'tag'}>{due.text}</span>}
-          {task.remindAt && !done && <span className="tag">⏰ {remindLabel(task.remindAt)}</span>}
+          {task.remindOn && !done && <span className="tag">🔔 {dateLabel(task.remindOn)}</span>}
           <span className={`energy energy-${task.energy}`}>{ENERGY_LABELS[task.energy]}</span>
           {task.minutes && <span>{minutesLabel(task.minutes)}</span>}
           {task.kakeibo && <span title="完了すると家計簿に記録">💴</span>}
+          {task.auto?.type === 'battery' && <span title="おうちダッシュボードが作成">🔋</span>}
         </span>
       </button>
     </li>

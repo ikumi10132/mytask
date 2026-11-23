@@ -16,6 +16,8 @@ const stack = new MyTaskStack(app, 'MyTask', {
   certificateArn: process.env.MYTASK_CERT_ARN || app.node.tryGetContext('certificateArn') || undefined,
   // 家計簿と連携するか (kakeibo を先にデプロイしておく必要がある)。cdk.json の context で false にすると連携しない
   kakeibo: app.node.tryGetContext('kakeibo') !== false && app.node.tryGetContext('kakeibo') !== 'false',
+  // この API を画面から呼ぶほかのアプリ (cdk.json の context)
+  extraOrigins: (app.node.tryGetContext('extraOrigins') as string[] | undefined) ?? [],
 });
 
 // アプリごとの利用料を出すための目印。ダッシュボード (apps.wakalabo.net) が Cost Explorer でこのタグごとに集計する

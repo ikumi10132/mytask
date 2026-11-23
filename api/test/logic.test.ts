@@ -5,13 +5,13 @@ import {
   diarySummary,
   dueTodayCount,
   groupsFromClaim,
-  hourJst,
   intervalStatus,
   isStale,
   parseAmount,
   pickForEnergy,
   sortedIntervals,
   summaryText,
+  todayData,
   todayJst,
 } from '../src/logic.js';
 import type { DoneLog, Task } from '../src/types.js';
@@ -24,7 +24,7 @@ const task = (p: Partial<Task>): Task => ({
   energy: 'normal',
   minutes: null,
   due: null,
-  remindAt: null,
+  remindOn: null,
   doneAt: null,
   intervalDays: null,
   lastDoneOn: null,
@@ -35,12 +35,10 @@ const task = (p: Partial<Task>): Task => ({
   ...p,
 });
 
-test('日本時間の日付と時刻', () => {
+test('日本時間の日付', () => {
   // 2026-11-22 15:30 UTC = 2026-11-23 00:30 JST
   const d = new Date('2026-11-22T15:30:00Z');
   assert.equal(todayJst(d), '2026-11-23');
-  assert.equal(hourJst(d), 0);
-  assert.equal(hourJst(new Date('2026-11-22T23:00:00Z')), 8);
 });
 
 test('日数の計算', () => {
@@ -158,4 +156,16 @@ test('やったこと日記の集計は名前を含めない', () => {
   const text = summaryText(s);
   assert.ok(!text.includes('秘密の用事'));
   assert.match(text, /完了したタスク: 3 件/);
+});
+
+test('朝のまとめ: 何もなければ空、多いときは 3 件まで名前を出す', () => {
+  const today = '2026-11-23';
+  assert.equal(todayData([], today).message, '');
+  const due = ['a', 'b', 'c', 'd', 'e'].map((id) => task({ id, title: `書類${id}`, due: '2026-11-20' }));
+  const r = todayData([...due, task({ id: 's', title: '古い', touchedAt: '2026-10-01T00:00:00Z' }), task({ id: 'x', title: 'いつか', due: today, someday: true })], today);
+  assert.equal(r.message, '期限: 書類a、書類b、書類c ほか 2 件\nしばらく手を付けていないタスク 1 件');
+  // 期限と知らせる日の両方が今日なら、期限のほうだけに出す
+  const both = todayData([task({ id: 'b', title: '両方', due: today, remindOn: today })], today);
+  assert.equal(both.remind.length, 0);
+  assert.equal(both.due.length, 1);
 });

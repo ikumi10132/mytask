@@ -1,14 +1,9 @@
 // DynamoDB に依存しない純粋な処理 (テストしやすいように分けている)
-import { ENERGIES, STALE_DAYS, type DiarySummary, type DoneLog, type Energy, type IntervalStatus, type Task } from './types.js';
+import { ENERGIES, STALE_DAYS, type DiarySummary, type DoneLog, type Energy, type IntervalStatus, type Task, type TodayData } from './types.js';
 
 /** 日本時間の今日を YYYY-MM-DD で返す */
 export function todayJst(now = new Date()): string {
   return new Intl.DateTimeFormat('sv-SE', { timeZone: 'Asia/Tokyo' }).format(now);
-}
-
-/** 日本時間の今の時 (0-23) */
-export function hourJst(now = new Date()): number {
-  return Number(new Intl.DateTimeFormat('en-US', { timeZone: 'Asia/Tokyo', hour: 'numeric', hourCycle: 'h23' }).format(now));
 }
 
 export const isDate = (s: unknown): s is string =>
@@ -92,6 +87,31 @@ export function isStale(t: Task, today: string): boolean {
   if (!isOpen(t) || t.someday) return false;
   if (t.due && t.due > today) return false;
   return daysBetween(todayJst(new Date(t.touchedAt)), today) >= STALE_DAYS;
+}
+
+// ---------- 朝のまとめ ----------
+
+/**
+ * 今日やること (iPhone のオートメーションが朝 9 時に通知に出す・おうちダッシュボードに出す)。
+ * message は通知の本文にそのまま使える。何もなければ空文字 (オートメーション側で通知しない)
+ */
+export function todayData(tasks: Task[], today: string): TodayData {
+  const open = tasks.filter((t) => isOpen(t) && !t.someday);
+  const due = open
+    .filter((t) => t.due && t.due <= today)
+    .sort((a, b) => (a.due! < b.due! ? -1 : 1))
+    .map((t) => ({ id: t.id, title: t.title, due: t.due! }));
+  const remind = open.filter((t) => t.remindOn && t.remindOn <= today && !due.some((d) => d.id === t.id)).map((t) => ({ id: t.id, title: t.title }));
+  const over = sortedIntervals(tasks, today).filter((s) => s.level === 'over');
+  const stale = tasks.filter((t) => isStale(t, today)).length;
+
+  const names = (xs: { title: string }[]) => xs.slice(0, 3).map((x) => x.title).join('、') + (xs.length > 3 ? ` ほか ${xs.length - 3} 件` : '');
+  const lines: string[] = [];
+  if (due.length) lines.push(`期限: ${names(due)}`);
+  if (remind.length) lines.push(`今日やる: ${names(remind)}`);
+  if (over.length) lines.push(`目安を過ぎた家事: ${names(over)}`);
+  if (stale) lines.push(`しばらく手を付けていないタスク ${stale} 件`);
+  return { message: lines.join('\n'), due, remind, over, stale };
 }
 
 // ---------- 今の元気度 ----------
