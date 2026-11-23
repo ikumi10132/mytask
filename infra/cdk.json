@@ -2,6 +2,10 @@
   "app": "npx tsx bin/app.ts",
   "context": {
     "kakeibo": true,
-    "extraOrigins": ["https://d16ascn5rqjdeo.cloudfront.net"]
+    "extraOrigins": [
+      "https://d16ascn5rqjdeo.cloudfront.net"
+    ],
+    "domainName": "mytask.wakalabo.net",
+    "certificateArn": "arn:aws:acm:us-east-1:812114845293:certificate/8af36742-5127-4d12-8294-f4d549b870e2"
   }
 }
