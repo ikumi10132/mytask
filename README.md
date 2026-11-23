@@ -34,9 +34,25 @@ AWS 側はなるべく小さくしています。Lambda は 1 つだけで、定
 
 ## はじめて使うまで (1 回だけ)
 
-順番に意味があります: MyTask! の URL が決まってから、W-SSO (wakalabo-apps) にその URL を登録します。
+W-SSO (共通ログイン) は、登録した URL にしかログイン後に戻りません。wakalabo-apps には `https://mytask.wakalabo.net` で登録済みなので、
+MyTask! は独自ドメイン `mytask.wakalabo.net` で開くようにします (kakeibo・waripo と同じ)。
 
-### 1. MyTask! をデプロイする (CloudShell)
+### 1. 証明書を作る (CloudShell)
+
+CloudFront で使う証明書は、AWS の決まりで **us-east-1** に作ります。
+
+1. 証明書を申請し、確認用の CNAME を表示する
+   ```bash
+   ARN=$(aws acm request-certificate --region us-east-1 --domain-name mytask.wakalabo.net --validation-method DNS --query CertificateArn --output text) && echo "ARN=$ARN" && sleep 10 && aws acm describe-certificate --region us-east-1 --certificate-arn "$ARN" --query 'Certificate.DomainValidationOptions[0].ResourceRecord' --output table
+   ```
+2. 表示された CNAME (Name / Value) をお名前.com に登録し、状態が `ISSUED` になるまで待つ (数分〜30 分ほど)
+   ```bash
+   aws acm list-certificates --region us-east-1 --query 'CertificateSummaryList[].[DomainName,Status,CertificateArn]' --output table
+   ```
+3. `infra/cdk.json` の context に `"domainName": "mytask.wakalabo.net"` と `"certificateArn": "<表示された ARN>"` を書いて push する
+   (ARN は秘密情報ではありません。Claude に ARN を伝えれば書き込みます)
+
+### 2. MyTask! をデプロイする (CloudShell)
 
 このアカウント (新しい AWS エクスペリエンス) は、AWS が管理する制限 (SCP) で GitHub との OIDC 連携が禁止されているため、
 GitHub Actions からはデプロイできません。AWS コンソールの **CloudShell** からデプロイします。
@@ -52,60 +68,31 @@ curl -so- https://raw.githubusercontent.com/nvm-sh/nvm/v0.40.3/install.sh | bash
   && npm ci && npm run build && cd infra && npx cdk deploy MyTask --require-approval never
 ```
 
-- 最後に `MyTask.SiteUrl` (画面の URL) が表示されます。メモしておいてください
+- 最後に `MyTask.CloudFrontDomain` が表示されます。お名前.com で `mytask` の CNAME をこの値に向けてください
 - コードを更新したときも、同じコマンドを貼り付けるだけです
 
-### 2. W-SSO に MyTask! を登録する (wakalabo-apps)
+### 3. wakalabo-apps をデプロイする
 
-wakalabo-apps の `shared/apps.ts` の `APPS` に次を足して、wakalabo-apps をデプロイします。
-これで、W-SSO のログイン画面から MyTask! に戻れるようになり、グループ `app-mytask` が作られます。
-`url` は手順 1 の `SiteUrl` (独自ドメインを設定したら、そちら) にします。
+wakalabo-apps の `shared/apps.ts` には MyTask! を登録済みです。wakalabo-apps をデプロイすると、
+グループ `app-mytask` が作られ、W-SSO のログイン画面から MyTask! に戻れるようになります (wakalabo-apps の README のコマンド)。
 
-```ts
-  {
-    id: 'mytask',
-    name: 'MyTask!',
-    description: '前回から何日・家計簿連携つきのタスク管理',
-    icon: '✅',
-    url: 'https://xxxxxxxx.cloudfront.net',
-    repo: 'ikumi10132/mytask',
-    stack: 'MyTask',
-  },
-```
-
-### 3. 使う人をグループに入れる
+### 4. 使う人をグループに入れる
 
 ダッシュボード (apps.wakalabo.net) の「ユーザー管理」で、使う 2 人を `app-mytask` に入れます (admin は最初から使えます)。
 
-### 4. iPhone の準備
+### 5. iPhone の準備
 
 - Safari で MyTask! を開き、共有メニュー →「ホーム画面に追加」
 - 設定画面でトークンを発行し、手順どおりに
   - **朝 9 時のお知らせ**: ショートカット App の「オートメーション」で、毎日 9:00 に `/shortcut/today` を読んで `message` を通知に出す
   - **ウィジェット**: スクリプトをコピーして Scriptable に貼る
 
-### 5. おうちダッシュボードをデプロイし直す
+### 6. おうちダッシュボードをデプロイし直す
 
 おうちダッシュボードは、MyTask! が SSM に置いた URL (`/wakalabo/mytask/api-url`・`site-url`) をデプロイのときに読みます。
 MyTask! を初めてデプロイしたあとに、おうちダッシュボードも 1 回デプロイし直してください (smart-home-dashboard の README のコマンド)。
 ダッシュボードの画面はブラウザから MyTask! の API を直接呼ぶので、おうちダッシュボードの AWS 側には何も増えません。
 MyTask! の API は、cdk.json の `extraOrigins` に書いたおうちダッシュボードの URL からの呼び出しを許可しています (URL が変わったらここも変える)。
-
-## 独自ドメイン (mytask.wakalabo.net、任意)
-
-kakeibo と同じ方法です。証明書は CloudFront の決まりで **us-east-1** に作ります (CloudShell の AWS CLI で)。
-
-1. 証明書を申請し、確認用の CNAME を表示する
-   ```bash
-   ARN=$(aws acm request-certificate --region us-east-1 --domain-name mytask.wakalabo.net --validation-method DNS --query CertificateArn --output text) && echo "ARN=$ARN" && sleep 10 && aws acm describe-certificate --region us-east-1 --certificate-arn "$ARN" --query 'Certificate.DomainValidationOptions[0].ResourceRecord' --output table
-   ```
-2. 表示された CNAME をお名前.com に登録し、状態が `ISSUED` になるまで待つ
-   ```bash
-   aws acm list-certificates --region us-east-1 --query 'CertificateSummaryList[].[DomainName,Status,CertificateArn]' --output table
-   ```
-3. `infra/cdk.json` の context に `domainName` と `certificateArn` を書いてデプロイ
-4. お名前.com で `mytask` の CNAME を、出力された `MyTask.CloudFrontDomain` に向ける
-5. wakalabo-apps の `shared/apps.ts` の `url` を独自ドメインに変えてデプロイ
 
 ## 家計簿との連携について
 
