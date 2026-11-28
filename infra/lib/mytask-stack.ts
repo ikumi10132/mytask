@@ -125,6 +125,7 @@ export class MyTaskStack extends cdk.Stack {
       timeout: cdk.Duration.seconds(15),
       environment: {
         TABLE_NAME: table.tableName,
+        USER_POOL_ID: wssoPoolId,
         KAKEIBO_TABLE: kakeibo?.name ?? '',
         NODE_OPTIONS: '--enable-source-maps',
       },
@@ -132,6 +133,13 @@ export class MyTaskStack extends cdk.Stack {
       logGroup: new logs.LogGroup(this, 'ApiLogs', { retention: logs.RetentionDays.ONE_MONTH, removalPolicy: cdk.RemovalPolicy.DESTROY }),
     });
     table.grantReadWriteData(fn);
+    // ショートカットのトークンの持ち主が、今もこのアプリを使えるかを確かめる (停止・削除・権限なしなら拒否)
+    fn.addToRolePolicy(
+      new iam.PolicyStatement({
+        actions: ['cognito-idp:ListUsers', 'cognito-idp:AdminListGroupsForUser'],
+        resources: [`arn:aws:cognito-idp:${this.region}:${this.account}:userpool/${wssoPoolId}`],
+      }),
+    );
     if (kakeibo) {
       // 家計簿: カテゴリーを読み、MyTask! から記録した明細を作る・取り消す (それ以外の操作はしない)
       fn.addToRolePolicy(

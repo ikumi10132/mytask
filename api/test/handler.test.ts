@@ -2,9 +2,11 @@
 import assert from 'node:assert/strict';
 import { beforeEach, test } from 'node:test';
 import { ConditionalCheckFailedException } from '@aws-sdk/client-dynamodb';
+import { CognitoIdentityProviderClient } from '@aws-sdk/client-cognito-identity-provider';
 import { DynamoDBDocumentClient } from '@aws-sdk/lib-dynamodb';
 import type { APIGatewayProxyEventV2, APIGatewayProxyStructuredResultV2 } from 'aws-lambda';
 import type { CompleteResult, CreatedToken, DoneLog, Task, TodayData, WidgetData } from '../src/types.js';
+import { clearAccessCache } from '../src/access.js';
 
 // テーブル名は読み込み時に決まるので、環境変数を設定してから読み込む
 process.env.TABLE_NAME = 'mytask';
@@ -68,6 +70,18 @@ function checkCondition(table: string, i: any, k: { PK: unknown; SK: unknown }) 
 /* eslint-enable @typescript-eslint/no-explicit-any */
 
 const USER = 'user-a';
+
+// ---- Cognito (ショートカットのトークンの持ち主が今も使えるか) ----
+/** sub → 状態。ここにない人は「使える」 */
+const cognitoUsers = new Map<string, { enabled: boolean; groups: string[] } | 'error'>();
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+(CognitoIdentityProviderClient.prototype as any).send = async (cmd: { constructor: { name: string }; input: { Filter?: string; Username?: string } }) => {
+  const sub = cmd.input.Username ?? cmd.input.Filter!.match(/"(.*)"/)![1]!;
+  const u = cognitoUsers.get(sub) ?? { enabled: true, groups: ['app-mytask'] };
+  if (u === 'error') throw Object.assign(new Error('down'), { name: 'ServiceUnavailable' });
+  if (cmd.constructor.name === 'AdminListGroupsForUserCommand') return { Groups: u.groups.map((GroupName) => ({ GroupName })) };
+  return { Users: [{ Username: sub, Enabled: u.enabled }] };
+};
 const routeOf = (method: string, path: string) => {
   const p = path.split('?')[0]!;
   const tpl = p
@@ -96,6 +110,8 @@ async function call<R>(method: string, path: string, body?: unknown, opts: { gro
 const kakeiboItems = () => [...store.entries()].filter(([k]) => k.startsWith('kakeibo|')).map(([, v]) => v);
 
 beforeEach(() => {
+  cognitoUsers.clear();
+  clearAccessCache();
   store.clear();
   store.set(key('kakeibo', { PK: `USER#${USER}`, SK: 'CAT#food' }), {
     PK: `USER#${USER}`, SK: 'CAT#food', id: 'food', name: '食費', type: 'expense', parentId: null, icon: '🍙', color: '#000000', order: 1,
@@ -290,4 +306,19 @@ test('おうちダッシュボードの電池残量から、電池交換のタ�
   assert.equal(edited.body.auto?.deviceId, 'switchbot:A');
 
   assert.equal((await call('POST', '/auto/battery', { devices: 'x' })).status, 400);
+});
+
+test('ショートカット: 停止・権限を外された人のトークンは使えない。Cognito に聞けないときは通す', async () => {
+  const tok = await call<CreatedToken>('POST', '/tokens', { name: 'ウィジェット' });
+  const send = () => call('GET', `/shortcut/widget?token=${tok.body.token}`);
+  assert.equal((await send()).status, 200);
+  cognitoUsers.set(USER, { enabled: true, groups: ['app-kakeibo'] }); // MyTask! の権限を外した
+  clearAccessCache();
+  assert.equal((await send()).status, 403);
+  cognitoUsers.set(USER, { enabled: false, groups: ['app-mytask'] }); // 停止した
+  clearAccessCache();
+  assert.equal((await send()).status, 403);
+  cognitoUsers.set(USER, 'error');
+  clearAccessCache();
+  assert.equal((await send()).status, 200);
 });
