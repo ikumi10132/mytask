@@ -569,3 +569,8 @@ textarea.input { line-height: 1.6; resize: vertical; }
 .log-row { display: flex; align-items: center; gap: 12px; padding: 8px 0; }
 .log-icon { flex: none; width: 32px; text-align: center; font-size: 18px; }
 .log-row a { color: var(--accent); }
+
+/* 古い Safari (iOS 14 まで) は aspect-ratio を使えないので、カレンダーのマスに高さを持たせる */
+@supports not (aspect-ratio: 1 / 1) {
+  .cal-day { min-height: 48px; }
+}

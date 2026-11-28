@@ -6,6 +6,7 @@ import { logout } from '../auth';
 import { getConfig } from '../config';
 import { widgetScript } from '../widget-script';
 import { IconCopy } from './Icons';
+import { copyToClipboard } from '../util';
 
 export function Settings(props: Shared) {
   return (
@@ -23,7 +24,7 @@ export function Settings(props: Shared) {
 
 async function copyText(text: string, toast: Shared['toast']) {
   try {
-    await navigator.clipboard.writeText(text);
+    await copyToClipboard(text);
     toast('コピーしました');
   } catch {
     toast('コピーできませんでした。長押ししてコピーしてください', true);

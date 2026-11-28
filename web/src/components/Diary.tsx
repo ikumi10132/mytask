@@ -4,7 +4,7 @@ import { ENERGY_LABELS, type DoneLog } from '../../../api/src/types';
 import { api } from '../api';
 import type { Shared } from '../App';
 import { KAKEIBO_URL } from '../config';
-import { addMonths, dateLabel, monthLabel, thisMonth, yen } from '../util';
+import { addMonths, dateLabel, monthLabel, thisMonth, yen, copyToClipboard } from '../util';
 import { IconCopy } from './Icons';
 
 /** やったこと日記: 完了の記録を日ごとに見る。集計値だけを書き出して Claude に貼れる */
@@ -40,7 +40,7 @@ export function Diary({ tasks, reload, toast, handleError, version }: Shared & {
   const copy = async () => {
     if (!summary) return;
     try {
-      await navigator.clipboard.writeText(summary.text);
+      await copyToClipboard(summary.text);
       toast('コピーしました。Claude に貼り付けて、ふりかえりを頼めます');
     } catch {
       toast('コピーできませんでした。文字を長押ししてコピーしてください', true);
