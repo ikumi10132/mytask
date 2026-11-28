@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState, type ReactNode } from 'react';
 import type { Task } from '../../api/src/types';
 import { api, AuthError } from './api';
-import { handleRedirect, isLoggedIn, login, logout } from './auth';
+import { handleRedirect, isLoggedIn, login, logout, getAccessToken } from './auth';
 import { CompleteDialog } from './components/CompleteDialog';
 import { Diary } from './components/Diary';
 import { EnergyPage } from './components/Energy';
@@ -10,7 +10,8 @@ import { Settings } from './components/Settings';
 import { TaskForm } from './components/TaskForm';
 import { TaskList } from './components/TaskList';
 import { Today } from './components/Today';
-import { loadConfig } from './config';
+import { getConfig, loadConfig } from './config';
+import { initLog, logView } from './wakalabo-log';
 
 type Phase = { name: 'loading' } | { name: 'login' } | { name: 'ready' } | { name: 'error'; message: string };
 
@@ -80,6 +81,9 @@ const initialTab = (): Tab => {
 
 function Main({ onAuthError }: { onAuthError: () => void }) {
   const [tab, setTab] = useState<Tab>(initialTab);
+  // 共通のログ (どの画面を開いたか・画面のエラー)。apps.wakalabo.net の「ログ」で見られる
+  useEffect(() => initLog({ url: getConfig().logUrl, app: 'mytask', getToken: getAccessToken }), []);
+  useEffect(() => logView(NAV.find((n) => n.id === tab)?.label ?? tab), [tab]);
   const [tasks, setTasks] = useState<Task[] | null>(null);
   const [editing, setEditing] = useState<{ task?: Task; kind?: Task['kind'] } | null>(null);
   const [completing, setCompleting] = useState<Task | null>(null);
