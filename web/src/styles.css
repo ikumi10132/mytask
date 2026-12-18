@@ -574,3 +574,10 @@ textarea.input { line-height: 1.6; resize: vertical; }
 @supports not (aspect-ratio: 1 / 1) {
   .cal-day { min-height: 48px; }
 }
+
+/* AI のふりかえり */
+.ai-answer { white-space: pre-wrap; line-height: 1.8; overflow-wrap: anywhere; }
+.ai-progress { height: 4px; border-radius: 2px; background: var(--surface-2); overflow: hidden; position: relative; }
+.ai-progress::after { content: ''; position: absolute; top: 0; bottom: 0; left: -40%; width: 40%; background: var(--accent); animation: ai-progress 1.4s ease-in-out infinite; }
+@keyframes ai-progress { to { left: 100%; } }
+@media (prefers-reduced-motion: reduce) { .ai-progress::after { animation: none; left: 0; width: 100%; opacity: 0.5; } }

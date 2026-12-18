@@ -30,6 +30,24 @@ const send = <T>(method: string, path: string, body?: unknown) =>
   call<T>(path, { method, body: body === undefined ? undefined : JSON.stringify(body) });
 const enc = encodeURIComponent;
 
+/** AI の依頼 (api/src/ai-jobs.ts の AiJobView と同じ形) */
+interface AiJobView { id: string; status: 'pending' | 'done' | 'error'; result?: unknown; message?: string }
+
+const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+
+/** API Gateway は 30 秒で切れるので、依頼だけ送って結果を数秒ごとに取りに行く */
+async function waitJob<R>(job: AiJobView): Promise<R> {
+  const started = Date.now();
+  let cur = job;
+  while (cur.status === 'pending') {
+    if (Date.now() - started > 3 * 60_000) throw new Error('AI の答えが返ってきませんでした。もう一度お試しください');
+    await sleep(2500);
+    cur = await call<AiJobView>(`/ai/jobs/${enc(job.id)}`);
+  }
+  if (cur.status === 'error') throw new Error(cur.message ?? 'AI でエラーが発生しました');
+  return cur.result as R;
+}
+
 export const api = {
   tasks: () => call<Task[]>('/tasks'),
   createTask: (t: TaskInput) => send<Task>('POST', '/tasks', t),
@@ -47,4 +65,8 @@ export const api = {
   tokens: () => call<ApiToken[]>('/tokens'),
   createToken: (name: string) => send<CreatedToken>('POST', '/tokens', { name }),
   deleteToken: (id: string) => send<{ ok: true }>('DELETE', `/tokens/${enc(id)}`),
+
+  /** 日記の集計 (タスク名・メモなし) を AI に送って、ふりかえりをもらう */
+  aiReflect: async (summary: string, question: string) =>
+    waitJob<{ text: string }>(await send<AiJobView>('POST', '/ai/reflect', { summary, question })),
 };

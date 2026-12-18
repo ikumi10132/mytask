@@ -6,6 +6,8 @@ import type {
 import * as db from './db.js';
 import { daysBetween, dueTodayCount, groupsFromClaim, isDate, isMonth, isOpen, parseAmount, sortedIntervals, todayData, todayJst } from './logic.js';
 import { stillAllowed } from './access.js';
+import { AiLimitError, jobView, startJob, useQuota } from './ai-jobs.js';
+import { QUESTION_MAX, SUMMARY_MAX, type ReflectInput } from './ai-tasks.js';
 import {
   BATTERY_THRESHOLD,
   ENERGIES,
@@ -225,6 +227,9 @@ async function batteryTasks(uid: string, devices: unknown, now: Date): Promise<{
 
 // ---------- 画面から使う API (W-SSO のログイン必須) ----------
 
+/** AI のふりかえりは 1 人 1 日この回数まで (費用の上がりすぎを防ぐ) */
+const AI_DAILY_LIMIT = 10;
+
 async function appRoute(event: APIGatewayProxyEventV2WithJWTAuthorizer, uid: string): Promise<APIGatewayProxyStructuredResultV2> {
   const id = event.pathParameters?.id ? decodeURIComponent(event.pathParameters.id) : '';
   const q = event.queryStringParameters ?? {};
@@ -237,6 +242,28 @@ async function appRoute(event: APIGatewayProxyEventV2WithJWTAuthorizer, uid: str
   };
 
   switch (event.routeKey) {
+    // AI のふりかえり (集計値だけを Bedrock の Claude に送る。1 人 1 日 10 回まで)
+    case 'POST /ai/reflect': {
+      const b = parseBody(event);
+      const summary = typeof b.summary === 'string' ? b.summary.trim() : '';
+      const question = typeof b.question === 'string' ? b.question.trim() : '';
+      if (!summary) throw new HttpError(400, '集計がありません');
+      if (summary.length > SUMMARY_MAX) throw new HttpError(400, '集計が長すぎます');
+      if (question.length > QUESTION_MAX) throw new HttpError(400, `聞きたいことは ${QUESTION_MAX} 文字までにしてください`);
+      try {
+        await useQuota(uid, AI_DAILY_LIMIT);
+      } catch (e) {
+        if (e instanceof AiLimitError) throw new HttpError(429, e.message);
+        throw e;
+      }
+      const input: ReflectInput = { summary, question };
+      return json(202, await startJob('reflect', uid, input));
+    }
+    case 'GET /ai/jobs/{id}': {
+      const job = await jobView(id, uid);
+      if (!job) throw new HttpError(404, 'AI の依頼が見つかりません');
+      return json(200, job);
+    }
     // タスク
     case 'GET /tasks':
       return json(200, await db.listTasks(uid));

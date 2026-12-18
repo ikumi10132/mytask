@@ -5,17 +5,21 @@ import { api } from '../api';
 import type { Shared } from '../App';
 import { KAKEIBO_URL } from '../config';
 import { addMonths, dateLabel, monthLabel, thisMonth, yen, copyToClipboard } from '../util';
-import { IconCopy } from './Icons';
+import { IconCopy, IconSparkle } from './Icons';
 
-/** やったこと日記: 完了の記録を日ごとに見る。集計値だけを書き出して Claude に貼れる */
+/** やったこと日記: 完了の記録を日ごとに見る。集計値だけを AI (Bedrock の Claude) に送ってふりかえりをもらえる。書き出して自分で Claude に貼ることもできる */
 export function Diary({ tasks, reload, toast, handleError, version }: Shared & { version: number }) {
   const [month, setMonth] = useState(thisMonth);
   const [logs, setLogs] = useState<DoneLog[] | null>(null);
   const [showExport, setShowExport] = useState(false);
+  const [question, setQuestion] = useState('');
+  const [asking, setAsking] = useState(false);
+  const [answer, setAnswer] = useState<string | null>(null);
 
   useEffect(() => {
     let alive = true;
     setLogs(null);
+    setAnswer(null);
     api
       .logs(month)
       .then((l) => alive && setLogs(l))
@@ -47,6 +51,20 @@ export function Diary({ tasks, reload, toast, handleError, version }: Shared & {
     }
   };
 
+  const askAi = async () => {
+    if (!summary || asking) return;
+    setAsking(true);
+    setAnswer(null);
+    try {
+      const res = await api.aiReflect(summary.text, question.trim());
+      setAnswer(res.text);
+    } catch (e) {
+      handleError(e);
+    } finally {
+      setAsking(false);
+    }
+  };
+
   // 集計は画面の中で計算する (API を呼ぶ回数を増やさない)
   const summary = useMemo(() => {
     if (!logs) return null;
@@ -65,7 +83,7 @@ export function Diary({ tasks, reload, toast, handleError, version }: Shared & {
           <h1 className="month-label">{monthLabel(month)}</h1>
           <button className="btn-icon" aria-label="次の月" disabled={isCurrent} onClick={() => setMonth((m) => addMonths(m, 1))}>›</button>
         </div>
-        <button className="btn btn-outline" disabled={!summary} onClick={() => setShowExport((v) => !v)}>ふりかえり用に書き出す</button>
+        <button className="btn btn-outline" disabled={!summary} onClick={() => setShowExport((v) => !v)}>AI でふりかえり</button>
       </div>
 
       {s && (
@@ -94,11 +112,28 @@ export function Diary({ tasks, reload, toast, handleError, version }: Shared & {
       {showExport && summary && (
         <section className="card">
           <div className="card-head">
-            <h2 className="card-title">ふりかえり用の集計</h2>
+            <h2 className="card-title">ふりかえり (集計)</h2>
             <button className="btn btn-small btn-outline" onClick={() => void copy()}><IconCopy size={16} /> コピー</button>
           </div>
-          <p className="muted small">集計値だけです (タスク名・メモは含みません)。Claude に貼って「ふりかえりとアドバイスをして」と頼めます。</p>
+          <p className="muted small">集計値だけです (タスク名・メモは含みません)。AI にはこの文章を送ります。コピーして自分で Claude に貼ることもできます。</p>
           <textarea className="input export-text" readOnly value={summary.text} rows={9} />
+          <label className="field">
+            <span>AI に聞きたいこと (空なら「ふりかえりと来月へのアドバイス」)</span>
+            <input className="input" value={question} maxLength={300} placeholder="例: 週末に偏らないようにするには？" onChange={(e) => setQuestion(e.target.value)} />
+          </label>
+          <button className="btn btn-primary" disabled={asking || s?.total === 0} onClick={() => void askAi()}>
+            <IconSparkle size={18} /> {asking ? 'AI が考えています…' : 'AI に聞く'}
+          </button>
+          <p className="muted small">Amazon Bedrock の Claude を使います。1 日 10 回までです。</p>
+          {asking && <div className="ai-progress" role="progressbar" aria-label="AI が考えています" />}
+        </section>
+      )}
+
+      {showExport && answer && (
+        <section className="card" aria-live="polite">
+          <h2 className="card-title">AI のふりかえり</h2>
+          <div className="ai-answer">{answer}</div>
+          <p className="muted small">AI の答えは間違うことがあります。</p>
         </section>
       )}
 

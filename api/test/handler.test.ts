@@ -4,6 +4,7 @@ import { beforeEach, test } from 'node:test';
 import { ConditionalCheckFailedException } from '@aws-sdk/client-dynamodb';
 import { CognitoIdentityProviderClient } from '@aws-sdk/client-cognito-identity-provider';
 import { DynamoDBDocumentClient } from '@aws-sdk/lib-dynamodb';
+import { LambdaClient } from '@aws-sdk/client-lambda';
 import type { APIGatewayProxyEventV2, APIGatewayProxyStructuredResultV2 } from 'aws-lambda';
 import type { CompleteResult, CreatedToken, DoneLog, Task, TodayData, WidgetData } from '../src/types.js';
 import { clearAccessCache } from '../src/access.js';
@@ -12,6 +13,8 @@ import { clearAccessCache } from '../src/access.js';
 process.env.TABLE_NAME = 'mytask';
 process.env.KAKEIBO_TABLE = 'kakeibo';
 const { handler } = await import('../src/handler.js');
+const { runJob } = await import('../src/ai-worker.js');
+import type { AiJobView } from '../src/ai-jobs.js';
 
 type Item = Record<string, unknown> & { PK: string; SK: string };
 const store = new Map<string, Item>();
@@ -42,6 +45,24 @@ function checkCondition(table: string, i: any, k: { PK: unknown; SK: unknown }) 
       store.delete(key(i.TableName, i.Key));
       return {};
     case 'UpdateCommand': {
+      const n = i.ExpressionAttributeNames ?? {};
+      const v = i.ExpressionAttributeValues ?? {};
+      if (i.Key.PK === 'AIUSE') {
+        // AI の 1 日の回数
+        const cur = store.get(key(i.TableName, i.Key));
+        const count = (cur?.count as number | undefined) ?? 0;
+        if (count >= v[':limit']) throw fail();
+        store.set(key(i.TableName, i.Key), { ...i.Key, count: count + 1, ttl: v[':ttl'] });
+        return {};
+      }
+      if (i.Key.PK === 'AIJOB') {
+        // AI の依頼が終わった
+        const cur = store.get(key(i.TableName, i.Key))!;
+        const next: Item = { ...cur, [n['#s']]: v[':s'], [n['#r']]: v[':r'], [n['#m']]: v[':m'] };
+        delete next[n['#i']];
+        store.set(key(i.TableName, i.Key), next);
+        return {};
+      }
       checkCondition(i.TableName, i, i.Key);
       const it = store.get(key(i.TableName, i.Key));
       if (it && i.UpdateExpression === 'SET lastUsedAt = :t') it.lastUsedAt = i.ExpressionAttributeValues[':t'];
@@ -71,6 +92,14 @@ function checkCondition(table: string, i: any, k: { PK: unknown; SK: unknown }) 
 
 const USER = 'user-a';
 
+// ---- AI のワーカー Lambda の起動は記録だけする ----
+const invoked: string[] = [];
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+(LambdaClient.prototype as any).send = async (cmd: { input: { Payload: Uint8Array } }) => {
+  invoked.push((JSON.parse(Buffer.from(cmd.input.Payload).toString()) as { jobId: string }).jobId);
+  return {};
+};
+
 // ---- Cognito (ショートカットのトークンの持ち主が今も使えるか) ----
 /** sub → 状態。ここにない人は「使える」 */
 const cognitoUsers = new Map<string, { enabled: boolean; groups: string[] } | 'error'>();
@@ -86,13 +115,13 @@ const routeOf = (method: string, path: string) => {
   const p = path.split('?')[0]!;
   const tpl = p
     .replace(/^\/tasks\/[^/]+\/(complete|keep)$/, '/tasks/{id}/$1')
-    .replace(/^\/(tasks|logs|tokens)\/[^/]+$/, '/$1/{id}');
+    .replace(/^\/(tasks|logs|tokens|ai\/jobs)\/[^/]+$/, '/$1/{id}');
   return `${method} ${tpl}`;
 };
 
-async function call<R>(method: string, path: string, body?: unknown, opts: { groups?: string; headers?: Record<string, string> } = {}) {
+async function call<R>(method: string, path: string, body?: unknown, opts: { groups?: string; headers?: Record<string, string>; sub?: string } = {}) {
   const [p, qs] = path.split('?');
-  const id = p!.match(/^\/(?:tasks|logs|tokens)\/([^/]+)/)?.[1];
+  const id = p!.match(/^\/(?:tasks|logs|tokens|ai\/jobs)\/([^/]+)/)?.[1];
   const event = {
     routeKey: routeOf(method, path),
     rawPath: p,
@@ -101,7 +130,7 @@ async function call<R>(method: string, path: string, body?: unknown, opts: { gro
     pathParameters: id ? { id } : undefined,
     body: body === undefined ? undefined : JSON.stringify(body),
     isBase64Encoded: false,
-    requestContext: { authorizer: { jwt: { claims: { sub: USER, 'cognito:groups': opts.groups ?? '[app-mytask]' } } } },
+    requestContext: { authorizer: { jwt: { claims: { sub: opts.sub ?? USER, 'cognito:groups': opts.groups ?? '[app-mytask]' } } } },
   } as unknown as APIGatewayProxyEventV2;
   const res = (await handler(event)) as APIGatewayProxyStructuredResultV2;
   return { status: res.statusCode!, body: JSON.parse(res.body as string) as R };
@@ -110,6 +139,7 @@ async function call<R>(method: string, path: string, body?: unknown, opts: { gro
 const kakeiboItems = () => [...store.entries()].filter(([k]) => k.startsWith('kakeibo|')).map(([, v]) => v);
 
 beforeEach(() => {
+  invoked.length = 0;
   cognitoUsers.clear();
   clearAccessCache();
   store.clear();
@@ -321,4 +351,34 @@ test('ショートカット: 停止・権限を外された人のトークンは
   cognitoUsers.set(USER, 'error');
   clearAccessCache();
   assert.equal((await send()).status, 200);
+});
+
+test('AI のふりかえり: 集計だけを送り、結果は本人だけが見られる。1 日 10 回まで', async () => {
+  assert.equal((await call('POST', '/ai/reflect', { summary: '' })).status, 400);
+  assert.equal((await call('POST', '/ai/reflect', { summary: 'あ'.repeat(4001) })).status, 400);
+  assert.equal((await call('POST', '/ai/reflect', { summary: 'x' }, { groups: '[app-kakeibo]' })).status, 403);
+
+  const started = await call<AiJobView>('POST', '/ai/reflect', { summary: '# MyTask! のふりかえり\n- 完了したタスク: 12 件', question: '週末に偏らないようにするには?' });
+  assert.equal(started.status, 202);
+  assert.deepEqual(invoked, [started.body.id]);
+  assert.equal((await call('GET', `/ai/jobs/${started.body.id}`, undefined, { sub: 'user-b' })).status, 404);
+
+  let prompt = '';
+  await runJob(started.body.id, async (input) => {
+    prompt = input.prompt;
+    return { text: '■ よくできたところ\n・12 件こなしました', model: 'test', inputTokens: 1, outputTokens: 1 };
+  });
+  assert.match(prompt, /完了したタスク: 12 件/);
+  assert.match(prompt, /週末に偏らない/);
+  const done = await call<AiJobView<{ text: string }>>('GET', `/ai/jobs/${started.body.id}`);
+  assert.equal(done.body.status, 'done');
+  assert.match(done.body.result!.text, /12 件こなしました/);
+  assert.equal(store.get(key('mytask', { PK: 'AIJOB', SK: started.body.id }))?.input, undefined); // 集計は残さない
+
+  for (let i = 1; i < 10; i++) assert.equal((await call('POST', '/ai/reflect', { summary: 'x' })).status, 202);
+  const over = await call<{ message: string }>('POST', '/ai/reflect', { summary: 'x' });
+  assert.equal(over.status, 429);
+  assert.match(over.body.message, /1 日 10 回/);
+  // 別の人は別に数える
+  assert.equal((await call('POST', '/ai/reflect', { summary: 'x' }, { sub: 'user-b' })).status, 202);
 });
