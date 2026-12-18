@@ -96,8 +96,9 @@ MyTask! の API は、cdk.json の `extraOrigins` に書いたおうちダッシ
 
 ### AI を使う前に (初回だけ)
 
-1. AWS マネジメントコンソールで **Amazon Bedrock** を開き、リージョンが **アジアパシフィック (シドニー) ap-southeast-2** (selected Region) になっていることを確かめる
-2. 左のメニューの「モデルアクセス」(Model access) で **Claude Sonnet 5.5** と **Claude Sonnet 5** (断られたときの予備) を有効にする (eventor・家計簿と共通なので、どれかで済ませていれば不要)
+1. AWS マネジメントコンソールで **Amazon Bedrock** を開く (リージョンはプロジェクトで決まっているので選ばなくてよい。AWS Settings > View all projects > Overview > Additional Info > Region で確かめられる)
+2. 左のメニューの「モデル」で **Claude Sonnet 5.5** と **Claude Sonnet 5** (断られたときの予備) を開き、利用の申請やフォームが出たら済ませる。「ワークベンチ」で返事が来れば使える (eventor・家計簿・MyTask! で共通なので、どれかで済ませていれば不要)
+   Sydney (ap-southeast-2) ではリージョン内だけでは動かせないため、アプリは「グローバル」の振り分け (割増なし) で呼ぶ。オーストラリア内だけで動かしたいときは、デプロイのコマンドの `cdk deploy` に `-c aiRouting=au` を付ける (約 1 割高)
 3. 使えないときは、プランで Bedrock が使えるか確かめる (`aws freetier get-account-plan-state`)
 
 ## 家計簿との連携について

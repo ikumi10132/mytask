@@ -88,6 +88,6 @@ Constraints for each level:
 - AWS 側はなるべく使わない: Lambda は API と AI のワーカーだけ。定期実行 (EventBridge)・Web プッシュは置かない。朝 9 時のお知らせは iPhone のオートメーションが `/shortcut/today` を読んで出す。集計・元気度の絞り込みは画面で計算する (api/src/logic.ts を web からも読み込む)
 - おうちダッシュボード (smart-home-dashboard) の画面が、同じ W-SSO のトークンで `/today` (今日のタスクの表示) と `/auto/battery` (電池 20% 以下の機器の電池交換タスクを作成、Task.auto で二重作成を防ぐ) を呼ぶ。API の URL は SSM `/wakalabo/mytask/api-url` に置く。CORS は infra/cdk.json の extraOrigins
 - AI のふりかえり (日記): 「集計値だけ」の文章 (api/src/logic.ts の summaryText。タスク名・メモは含めない) を Amazon Bedrock (bedrock-mantle) の Claude Sonnet 5.5 に送る。コピーして自分で Claude に貼ることもできる。
-  api/src/ai.ts・ai-jobs.ts・ai-worker.ts は eventor / kakeibo と同じファイル (アプリごとの中身は ai-tasks.ts)。API Gateway は 30 秒で切れるので、API は依頼 (PK = AIJOB) を保存してワーカー Lambda (API とは別。使ったときだけ動く) を非同期で起動し、画面が数秒ごとに取りに来る。1 人 1 日 10 回 (PK = AIUSE)。どちらも ttl で自動で消える
+  モデル ID はルーティング付き (global. → au. → なし の順に試す。cdk の -c aiRouting=au で au. を先に。Sydney ではリージョン内だけでは Sonnet 5.5 を動かせない)。api/src/ai.ts・ai-jobs.ts・ai-worker.ts は eventor / kakeibo と同じファイル (アプリごとの中身は ai-tasks.ts)。API Gateway は 30 秒で切れるので、API は依頼 (PK = AIJOB) を保存してワーカー Lambda (API とは別。使ったときだけ動く) を非同期で起動し、画面が数秒ごとに取りに来る。1 人 1 日 10 回 (PK = AIUSE)。どちらも ttl で自動で消える
 - 費用はできるだけ 0 円に近づける (常時稼働のサービス・NAT・固定 IP は使わない)
 - 変更したら `npm run typecheck` と `npm test` を通す

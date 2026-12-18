@@ -173,8 +173,10 @@ export class MyTaskStack extends cdk.Stack {
       timeout: cdk.Duration.seconds(90),
       environment: {
         TABLE_NAME: table.tableName,
-        // モデルは cdk.json の aiModel で変えられる (Bedrock のモデル ID)
-        AI_MODEL: this.node.tryGetContext('aiModel') ?? 'anthropic.claude-sonnet-5-5',
+        // 推論の振り分け: global (世界中で動かす。割増なし) か au (オーストラリア内だけ。約 1 割高)。-c aiRouting=au で変えられる
+        AI_ROUTING: this.node.tryGetContext('aiRouting') === 'au' ? 'au' : 'global',
+        // -c aiModel=<モデル ID> を付けると、そのモデル ID だけを使う
+        ...(this.node.tryGetContext('aiModel') ? { AI_MODEL: String(this.node.tryGetContext('aiModel')) } : {}),
         NODE_OPTIONS: '--enable-source-maps',
       },
       // 失敗しても自動でやり直さない (同じ依頼で 2 回お金がかからないように)
