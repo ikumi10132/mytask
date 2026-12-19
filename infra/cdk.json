@@ -3,6 +3,7 @@
   "context": {
     "kakeibo": true,
     "extraOrigins": [
+      "https://ouchi.wakalabo.net",
       "https://d16ascn5rqjdeo.cloudfront.net"
     ],
     "domainName": "mytask.wakalabo.net",
