@@ -185,12 +185,15 @@ export class MyTaskStack extends cdk.Stack {
       logGroup: new logs.LogGroup(this, 'AiWorkerLogs', { retention: logs.RetentionDays.ONE_MONTH, removalPolicy: cdk.RemovalPolicy.DESTROY }),
     });
     table.grantReadWriteData(aiWorker);
-    // Bedrock (bedrock-mantle) で Claude を呼ぶ権限。リージョンは selected Region だけ
+    // Bedrock (bedrock-runtime) で Claude を呼ぶ権限。振り分け (global. / au.) の推論プロファイルと、その先のモデルが対象。
+    // global. の呼び出し先はリージョンが決まらないので、aws:RequestedRegion の条件は付けない
     aiWorker.addToRolePolicy(
       new iam.PolicyStatement({
-        actions: ['bedrock-mantle:CreateInference'],
-        resources: ['*'],
-        conditions: { StringEquals: { 'aws:RequestedRegion': this.region } },
+        actions: ['bedrock:InvokeModel'],
+        resources: [
+          `arn:aws:bedrock:${this.region}:${this.account}:inference-profile/*.anthropic.claude-*`,
+          'arn:aws:bedrock:*::foundation-model/anthropic.claude-*',
+        ],
       }),
     );
     aiWorker.grantInvoke(fn);
